@@ -6,12 +6,13 @@ import { inspectionSubmitSchema } from '@/lib/schemas';
 import { haversineMetres } from '@/lib/gps';
 import { writeAudit } from '@/lib/audit';
 import { generateAlertsForInspection } from '@/lib/alerts';
+import { notifyRole } from '@/lib/notifications/inApp';
 
 export async function POST(req: NextRequest, { params }: { params: { visitId: string } }) {
   const s = await getSessionFromRequest(req);
   try { requireRole(s, 'INSPECTOR'); } catch { return NextResponse.json({ error: 'Forbidden' }, { status: 403 }); }
 
-  const visit = await prisma.visit.findUnique({ where: { id: params.visitId }, include: { site: true, inspection: true } });
+  const visit = await prisma.visit.findUnique({ where: { id: params.visitId }, include: { site: { include: { client: true } }, inspection: true } });
   if (!visit || !visit.inspection) return NextResponse.json({ error: 'Not started' }, { status: 400 });
   if (visit.assignedInspectorId !== s!.userId) return NextResponse.json({ error: 'Not your visit' }, { status: 403 });
   if (visit.inspection.lockedAt) return NextResponse.json({ error: 'Locked' }, { status: 400 });
@@ -29,13 +30,11 @@ export async function POST(req: NextRequest, { params }: { params: { visitId: st
   const inspectionId = visit.inspection.id;
 
   await prisma.$transaction(async (tx) => {
-    // Wipe any previous partial answers for this inspection
     await tx.areaScore.deleteMany({ where: { inspectionId } });
     await tx.itemFlag.deleteMany({ where: { inspectionId } });
     await tx.reading.deleteMany({ where: { inspectionId } });
     await tx.replacement.deleteMany({ where: { inspectionId } });
 
-    // Save new answers
     for (const a of p.data.areaScores) {
       await tx.areaScore.create({ data: { inspectionId, areaId: a.areaId, score: a.score, comment: a.comment ?? null } });
     }
@@ -49,7 +48,6 @@ export async function POST(req: NextRequest, { params }: { params: { visitId: st
       await tx.replacement.create({ data: { inspectionId, installationId: r.installationId, consumableModelId: r.consumableModelId, quantity: r.quantity, note: r.note ?? null } });
     }
 
-    // Mark as submitted
     await tx.inspection.update({
       where: { id: inspectionId },
       data: {
@@ -62,8 +60,8 @@ export async function POST(req: NextRequest, { params }: { params: { visitId: st
     await tx.visit.update({ where: { id: visit.id }, data: { status: 'SUBMITTED' } });
   });
 
-  // Trigger alerts (battery low, refill soon) based on the readings
   await generateAlertsForInspection(inspectionId);
+  await notifyRole('SUPERVISOR', 'Inspection Submitted', `${s!.name} submitted an inspection for ${visit.site.client.name} - ${visit.site.name}.`);
   await writeAudit({ userId: s!.userId, action: 'inspection-submit', entity: 'Inspection', entityId: inspectionId });
   
   return NextResponse.json({ ok: true });

@@ -1,4 +1,6 @@
 import PDFDocument from 'pdfkit';
+import fs from 'fs';
+import path from 'path';
 import { gatherApprovedData } from './data';
 
 export async function buildInternalReport(opts: { from: Date; to: Date; clientId?: string; siteId?: string }): Promise<Buffer> {
@@ -15,7 +17,6 @@ export async function buildInternalReport(opts: { from: Date; to: Date; clientId
     doc.fontSize(10).text(`Period: ${opts.from.toLocaleDateString('pt-MZ')} – ${opts.to.toLocaleDateString('pt-MZ')}`, { align: 'center' });
     doc.moveDown(1);
 
-    // Totals per client/site
     const bySite: Record<string, { client: string; site: string; count: number; good: number; bad: number; refill: number; gpsFlag: number }> = {};
     for (const i of data) {
       const key = `${i.visit.site.client.name}||${i.visit.site.name}`;
@@ -36,23 +37,21 @@ export async function buildInternalReport(opts: { from: Date; to: Date; clientId
     }
     doc.moveDown();
 
-    // Consumption per consumable
-    const consumption: Record<string, number> = {};
-    for (const i of data) for (const r of i.replacements) {
-      const k = r.consumableModel.name;
-      consumption[k] = (consumption[k] ?? 0) + r.quantity;
-    }
-    doc.fontSize(12).text('Consumption by consumable', { underline: true });
-    doc.fontSize(9);
-    for (const [k, v] of Object.entries(consumption)) doc.text(`${k}: ${v}`);
-    doc.moveDown();
-
-    // Inspector list with GPS flags
-    doc.fontSize(12).text('Inspections detail', { underline: true });
+    doc.fontSize(12).text('Inspection Details & Photos', { underline: true });
     doc.fontSize(9);
     for (const i of data) {
       doc.text(`• ${i.visit.site.client.name} / ${i.visit.site.name} — ${i.inspector.name} — ${i.submittedAt?.toLocaleDateString('pt-MZ')} ${i.gpsFlag ? '(GPS flagged)' : ''}`);
-      if (i.reviewComment) doc.text(`   Supervisor: ${i.reviewComment}`);
+      
+      for (const f of i.itemFlags) {
+        doc.text(`   Flag: ${f.installation.dispenserModel.name} - ${f.note}`);
+        if (f.photoPath) {
+          const fullPath = path.join(process.cwd(), 'storage', f.photoPath);
+          if (fs.existsSync(fullPath)) {
+            try { doc.image(fullPath, { width: 150, margin: 10 }); } catch (e) { doc.text('   [Image could not be loaded]'); }
+          }
+        }
+      }
+      doc.moveDown(0.5);
     }
 
     doc.end();

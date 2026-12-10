@@ -2,8 +2,8 @@ import { getSession } from '@/lib/auth';
 import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import Link from 'next/link';
-import { Card, Badge, PageHeader, EmptyState } from '@/components/ui';
-import { Calendar, ArrowRight, MapPin, Navigation } from 'lucide-react';
+import { Card, Badge, PageHeader } from '@/components/ui';
+import { Calendar, ArrowRight, Navigation, AlertTriangle, Clock } from 'lucide-react';
 
 export default async function Page() {
   const s = await getSession();
@@ -16,49 +16,66 @@ export default async function Page() {
   });
 
   const now = new Date();
-  const active = visits.filter((v) => !['APPROVED', 'CANCELLED'].includes(v.status));
-  const past = visits.filter((v) => v.status === 'APPROVED');
-  const overdue = active.filter((v) => new Date(v.plannedDate) < now && v.status !== 'SUBMITTED');
+  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const endOfDay = new Date(startOfDay); endOfDay.setDate(endOfDay.getDate() + 1);
+
+  const needsAction = visits.filter((v) => v.status === 'REJECTED' || (v.status === 'IN_PROGRESS' && v.inspection?.reviewComment));
+  const overdue = visits.filter((v) => new Date(v.plannedDate) < now && !['APPROVED', 'SUBMITTED', 'CANCELLED', 'REJECTED'].includes(v.status) && new Date(v.plannedDate) < startOfDay);
+  const today = visits.filter((v) => new Date(v.plannedDate) >= startOfDay && new Date(v.plannedDate) < endOfDay && !['APPROVED', 'SUBMITTED', 'REJECTED'].includes(v.status));
+  const upcoming = visits.filter((v) => new Date(v.plannedDate) >= endOfDay && !['APPROVED', 'SUBMITTED', 'REJECTED'].includes(v.status));
+  const completed = visits.filter((v) => ['APPROVED', 'SUBMITTED'].includes(v.status));
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="My visits" description={`${active.length} to do · ${past.length} done`} icon={Calendar} />
+    <div className="space-y-5">
+      <PageHeader title="My visits" description={`${today.length} today · ${upcoming.length} upcoming`} icon={Calendar} />
+
+      {needsAction.length > 0 && (
+        <div>
+          <div className="text-xs uppercase tracking-wide text-red-600 font-semibold mb-1.5 flex items-center gap-1"><AlertTriangle className="w-3 h-3"/> Needs Action</div>
+          {needsAction.map((v) => <VisitCard key={v.id} v={v} type="rejected" />)}
+        </div>
+      )}
 
       {overdue.length > 0 && (
         <div>
-          <div className="text-xs uppercase tracking-wide text-red-600 font-semibold mb-1.5">Overdue</div>
-          {overdue.map((v) => <VisitCard key={v.id} v={v} overdue />)}
+          <div className="text-xs uppercase tracking-wide text-amber-600 font-semibold mb-1.5 flex items-center gap-1"><Clock className="w-3 h-3"/> Overdue</div>
+          {overdue.map((v) => <VisitCard key={v.id} v={v} type="overdue" />)}
         </div>
       )}
 
-      {active.filter((v) => !overdue.includes(v)).length > 0 && (
+      {today.length > 0 && (
+        <div>
+          <div className="text-xs uppercase tracking-wide text-slate-500 font-semibold mb-1.5">Today</div>
+          {today.map((v) => <VisitCard key={v.id} v={v} />)}
+        </div>
+      )}
+
+      {upcoming.length > 0 && (
         <div>
           <div className="text-xs uppercase tracking-wide text-slate-500 font-semibold mb-1.5">Upcoming</div>
-          {active.filter((v) => !overdue.includes(v)).map((v) => <VisitCard key={v.id} v={v} />)}
+          {upcoming.map((v) => <VisitCard key={v.id} v={v} />)}
         </div>
       )}
 
-      {active.length === 0 && (
-        <Card><EmptyState icon={CheckCircleIcon} title="All caught up" description="You have no pending visits." /></Card>
-      )}
-
-      {past.length > 0 && (
+      {completed.length > 0 && (
         <div>
-          <div className="text-xs uppercase tracking-wide text-slate-500 font-semibold mb-1.5 mt-2">Completed</div>
-          {past.slice(0, 5).map((v) => <VisitCard key={v.id} v={v} />)}
+          <div className="text-xs uppercase tracking-wide text-slate-500 font-semibold mb-1.5 mt-4">Completed</div>
+          {completed.slice(0, 5).map((v) => <VisitCard key={v.id} v={v} />)}
         </div>
       )}
     </div>
   );
 }
-function CheckCircleIcon({ className }: { className?: string }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>; }
 
-function VisitCard({ v, overdue }: { v: any; overdue?: boolean }) {
+function VisitCard({ v, type }: { v: any; type?: 'rejected' | 'overdue' }) {
   const mapsUrl = v.site.latitude && v.site.longitude ? `https://www.google.com/maps/dir/?api=1&destination=${v.site.latitude},${v.site.longitude}` : null;
-  const actionLabel = v.status === 'REJECTED' ? 'Fix' : v.status === 'SUBMITTED' ? 'View' : v.inspection ? 'Continue' : 'Start';
+  const actionLabel = v.status === 'REJECTED' ? 'Fix & Resubmit' : v.status === 'SUBMITTED' ? 'View' : v.inspection ? 'Continue' : 'Start';
   const date = new Date(v.plannedDate);
+  
+  const bg = type === 'rejected' ? 'border-red-200 bg-red-50/30' : type === 'overdue' ? 'border-amber-200 bg-amber-50/30' : '';
+
   return (
-    <Card className={`mb-2 ${overdue ? 'border-red-200 bg-red-50/30' : ''}`}>
+    <Card className={`mb-2 ${bg}`}>
       <div className="flex justify-between items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="font-medium text-slate-900 truncate">{v.site.client.name}</div>
@@ -71,7 +88,7 @@ function VisitCard({ v, overdue }: { v: any; overdue?: boolean }) {
         </div>
         <div className="flex flex-col gap-1.5 shrink-0">
           {v.status !== 'SUBMITTED' && v.status !== 'APPROVED' && (
-            <Link href={`/inspector/visits/${v.id}`} className="inline-flex items-center gap-1 bg-brand-600 hover:bg-brand-700 text-white px-3 py-2 rounded-lg text-sm font-medium min-h-[40px]">
+            <Link href={`/inspector/visits/${v.id}`} className={`inline-flex items-center gap-1 text-white px-3 py-2 rounded-lg text-sm font-medium min-h-[40px] ${type === 'rejected' ? 'bg-red-600 hover:bg-red-700' : 'bg-brand-600 hover:bg-brand-700'}`}>
               {actionLabel}<ArrowRight className="w-4 h-4" />
             </Link>
           )}

@@ -49,6 +49,24 @@ export function InspectionForm({ visit }: { visit: Visit }) {
     setFlags(visit.inspection.itemFlags.map((x: any) => ({ installationId: x.installationId, note: x.note, photoPath: x.photoPath ?? undefined })));
   }, [visit.inspection]);
 
+  // Auto-Save Feature
+  useEffect(() => {
+    if (!started || visit.inspection?.status === 'SUBMITTED' || visit.inspection?.status === 'APPROVED') return;
+    const draft = { scores, readings, replacements, flags };
+    sessionStorage.setItem(`draft_${visit.id}`, JSON.stringify(draft));
+  }, [scores, readings, replacements, flags, started, visit.id]);
+
+  useEffect(() => {
+    const draftStr = sessionStorage.getItem(`draft_${visit.id}`);
+    if (draftStr && Object.keys(scores).length === 0) {
+      const d = JSON.parse(draftStr);
+      setScores(d.scores || {});
+      setReadings(d.readings || {});
+      setReplacements(d.replacements || []);
+      setFlags(d.flags || []);
+    }
+  }, []);
+
   const scored = Object.keys(scores).length;
   const total = visit.site.areas.length;
   const progress = total === 0 ? 0 : Math.round((scored / total) * 100);
@@ -62,17 +80,9 @@ export function InspectionForm({ visit }: { visit: Visit }) {
       });
       
       if (!r.ok) { 
-        if (r.status === 404) {
-          toast('API route missing. Please restart the server.', 'error');
-          return;
-        }
+        if (r.status === 404) { toast('API route missing. Please restart the server.', 'error'); return; }
         const text = await r.text();
-        try {
-          const e = JSON.parse(text);
-          toast(e.error ?? 'Failed to start', 'error');
-        } catch {
-          toast('Server error: ' + r.status, 'error');
-        }
+        try { const e = JSON.parse(text); toast(e.error ?? 'Failed to start', 'error'); } catch { toast('Server error: ' + r.status, 'error'); }
         return; 
       }
       
@@ -106,15 +116,11 @@ export function InspectionForm({ visit }: { visit: Visit }) {
       
       if (!res.ok) { 
         const text = await res.text();
-        try {
-          const e = JSON.parse(text);
-          toast(e.error ?? 'Failed to submit', 'error');
-        } catch {
-          toast('Server error: ' + res.status, 'error');
-        }
+        try { const e = JSON.parse(text); toast(e.error ?? 'Failed to submit', 'error'); } catch { toast('Server error: ' + res.status, 'error'); }
         return; 
       }
       
+      sessionStorage.removeItem(`draft_${visit.id}`);
       toast('Submitted — waiting for supervisor review', 'success');
       router.push('/inspector/visits');
     } catch (e: any) { 
