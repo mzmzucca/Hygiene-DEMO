@@ -1,0 +1,355 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Catalogue ----------
+model Category {
+  id          String            @id @default(cuid())
+  name        String            @unique
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  archivedAt  DateTime?
+  dispensers  DispenserModel[]
+  consumables ConsumableModel[]
+}
+
+model DispenserModel {
+  id              String          @id @default(cuid())
+  code            String          @unique
+  name            String
+  categoryId      String
+  triggerType     String
+  hasBattery      Boolean         @default(false)
+  hasCountdown    Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  archivedAt      DateTime?
+  createdById     String?
+  category        Category        @relation(fields: [categoryId], references: [id])
+  compatibilities Compatibility[]
+  installations   Installation[]
+  aliases         Alias[]
+}
+
+model ConsumableModel {
+  id              String          @id @default(cuid())
+  code            String          @unique
+  name            String
+  categoryId      String
+  unit            String          @default("unit")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  archivedAt      DateTime?
+  category        Category        @relation(fields: [categoryId], references: [id])
+  compatibilities Compatibility[]
+  replacements    Replacement[]
+}
+
+model Compatibility {
+  id                String          @id @default(cuid())
+  dispenserModelId  String
+  consumableModelId String
+  createdAt         DateTime        @default(now())
+  dispenserModel    DispenserModel  @relation(fields: [dispenserModelId], references: [id])
+  consumableModel   ConsumableModel @relation(fields: [consumableModelId], references: [id])
+
+  @@unique([dispenserModelId, consumableModelId])
+}
+
+model Alias {
+  id               String         @id @default(cuid())
+  alias            String         @unique
+  dispenserModelId String
+  createdAt        DateTime       @default(now())
+  dispenserModel   DispenserModel @relation(fields: [dispenserModelId], references: [id])
+}
+
+// ---------- Clients and sites ----------
+model Client {
+  id          String    @id @default(cuid())
+  name        String    @unique
+  contactName String?
+  phone       String?
+  email       String?
+  notes       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  archivedAt  DateTime?
+  createdById String?
+  sites       Site[]
+}
+
+model Site {
+  id                  String    @id @default(cuid())
+  clientId            String
+  name                String
+  address             String?
+  city                String?
+  latitude            Float?
+  longitude           Float?
+  inspectionFrequency String    @default("MONTHLY") // WEEKLY | MONTHLY | AD_HOC | NONE
+  notes               String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  archivedAt          DateTime?
+  createdById         String?
+  client              Client    @relation(fields: [clientId], references: [id])
+  areas               Area[]
+  visits              Visit[]
+  alerts              Alert[]
+}
+
+model Area {
+  id            String         @id @default(cuid())
+  siteId        String
+  name          String
+  type          String         @default("OTHER") // TOILET | KITCHEN | LOBBY | OTHER
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  archivedAt    DateTime?
+  site          Site           @relation(fields: [siteId], references: [id])
+  installations Installation[]
+  areaScores    AreaScore[]
+  alerts        Alert[]
+}
+
+model Installation {
+  id                String         @id @default(cuid())
+  areaId            String
+  dispenserModelId  String
+  quantity          Int            @default(1)
+  locationNote      String?
+  installDate       DateTime?
+  status            String         @default("ACTIVE") // ACTIVE | FAULTY | REMOVED
+  contractType      String         @default("NOT_SET") // FREE_ON_LOAN | RENTAL | NOT_SET
+  contractStartDate DateTime?
+  notes             String?
+  assetTag          String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  archivedAt        DateTime?
+  area              Area           @relation(fields: [areaId], references: [id])
+  dispenserModel    DispenserModel @relation(fields: [dispenserModelId], references: [id])
+  itemFlags         ItemFlag[]
+  readings          Reading[]
+  replacements      Replacement[]
+  alerts            Alert[]
+}
+
+// ---------- Users ----------
+model User {
+  id                  String         @id @default(cuid())
+  name                String
+  email               String         @unique
+  passwordHash        String
+  role                String // ADMIN | CEO | SUPERVISOR | INSPECTOR
+  active              Boolean        @default(true)
+  language            String         @default("en")
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  archivedAt          DateTime?
+  visitsAssigned      Visit[]        @relation("InspectorVisits")
+  visitsCreated       Visit[]        @relation("CreatedVisits")
+  inspections         Inspection[]   @relation("InspectorInspections")
+  reviewedInspections Inspection[]   @relation("ReviewerInspections")
+  auditLogs           AuditLog[]
+  notifications       Notification[]
+  alertsAcked         Alert[]        @relation("AckUser")
+}
+
+// ---------- Visits / inspections ----------
+model Visit {
+  id                  String      @id @default(cuid())
+  siteId              String
+  assignedInspectorId String?
+  plannedDate         DateTime
+  status              String      @default("SCHEDULED") // SCHEDULED | IN_PROGRESS | SUBMITTED | APPROVED | REJECTED | CANCELLED
+  createdById         String?
+  autoGenerated       Boolean     @default(false)
+  notes               String?
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  archivedAt          DateTime?
+  site                Site        @relation(fields: [siteId], references: [id])
+  assignedInspector   User?       @relation("InspectorVisits", fields: [assignedInspectorId], references: [id])
+  createdBy           User?       @relation("CreatedVisits", fields: [createdById], references: [id])
+  inspection          Inspection?
+}
+
+model Inspection {
+  id             String        @id @default(cuid())
+  visitId        String        @unique
+  inspectorId    String
+  startedAt      DateTime?
+  startLat       Float?
+  startLng       Float?
+  startAccuracy  Float?
+  submittedAt    DateTime?
+  endLat         Float?
+  endLng         Float?
+  endAccuracy    Float?
+  startDistanceM Float?
+  endDistanceM   Float?
+  gpsFlag        Boolean       @default(false)
+  status         String        @default("IN_PROGRESS") // IN_PROGRESS | SUBMITTED | APPROVED | REJECTED
+  reviewDecision String? // APPROVED | REJECTED | null
+  reviewComment  String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  lockedAt       DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  archivedAt     DateTime?
+  visit          Visit         @relation(fields: [visitId], references: [id])
+  inspector      User          @relation("InspectorInspections", fields: [inspectorId], references: [id])
+  reviewedBy     User?         @relation("ReviewerInspections", fields: [reviewedById], references: [id])
+  areaScores     AreaScore[]
+  itemFlags      ItemFlag[]
+  readings       Reading[]
+  replacements   Replacement[]
+}
+
+model AreaScore {
+  id           String     @id @default(cuid())
+  inspectionId String
+  areaId       String
+  score        String // GOOD | BAD | REFILL
+  comment      String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+  archivedAt   DateTime?
+  inspection   Inspection @relation(fields: [inspectionId], references: [id])
+  area         Area       @relation(fields: [areaId], references: [id])
+
+  @@unique([inspectionId, areaId])
+}
+
+model ItemFlag {
+  id             String       @id @default(cuid())
+  inspectionId   String
+  installationId String
+  note           String
+  photoPath      String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  archivedAt     DateTime?
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id])
+  installation   Installation @relation(fields: [installationId], references: [id])
+}
+
+model Reading {
+  id             String       @id @default(cuid())
+  inspectionId   String
+  installationId String
+  batteryBars    Int?
+  daysRemaining  Int?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  archivedAt     DateTime?
+  inspection     Inspection   @relation(fields: [inspectionId], references: [id])
+  installation   Installation @relation(fields: [installationId], references: [id])
+}
+
+model Replacement {
+  id                String          @id @default(cuid())
+  inspectionId      String
+  installationId    String
+  consumableModelId String
+  quantity          Int
+  note              String?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  archivedAt        DateTime?
+  inspection        Inspection      @relation(fields: [inspectionId], references: [id])
+  installation      Installation    @relation(fields: [installationId], references: [id])
+  consumableModel   ConsumableModel @relation(fields: [consumableModelId], references: [id])
+}
+
+// ---------- Alerts / notifications ----------
+model Alert {
+  id                     String         @id @default(cuid())
+  type                   String // LOW_BATTERY | REFILL_SOON
+  installationId         String
+  siteId                 String
+  areaId                 String
+  status                 String         @default("OPEN") // OPEN | ACKNOWLEDGED | RESOLVED
+  value                  Int?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  archivedAt             DateTime?
+  acknowledgedById       String?
+  acknowledgedAt         DateTime?
+  resolvedAt             DateTime?
+  resolvedByInspectionId String?
+  installation           Installation   @relation(fields: [installationId], references: [id])
+  site                   Site           @relation(fields: [siteId], references: [id])
+  area                   Area           @relation(fields: [areaId], references: [id])
+  acknowledgedBy         User?          @relation("AckUser", fields: [acknowledgedById], references: [id])
+  notifications          Notification[]
+}
+
+model Notification {
+  id         String    @id @default(cuid())
+  userId     String
+  alertId    String?
+  title      String
+  message    String
+  channel    String    @default("IN_APP")
+  readAt     DateTime?
+  sentAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  archivedAt DateTime?
+  user       User      @relation(fields: [userId], references: [id])
+  alert      Alert?    @relation(fields: [alertId], references: [id])
+}
+
+// ---------- System ----------
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  before    String?
+  after     String?
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id])
+}
+
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model ImportBatch {
+  id          String        @id @default(cuid())
+  filename    String
+  status      String        @default("PREVIEW")
+  createdById String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  archivedAt  DateTime?
+  issues      ImportIssue[]
+}
+
+model ImportIssue {
+  id         String      @id @default(cuid())
+  batchId    String
+  severity   String
+  message    String
+  context    String?
+  resolvedAt DateTime?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  archivedAt DateTime?
+  batch      ImportBatch @relation(fields: [batchId], references: [id])
+}

@@ -1,0 +1,40 @@
+import type { Dictionary } from './en';
+
+export const pt: Dictionary = {
+  common: {
+    appName: 'Inspeção de Higiene',
+    login: 'Entrar',
+    logout: 'Sair',
+    email: 'Email',
+    password: 'Senha',
+    submit: 'Submeter',
+    cancel: 'Cancelar',
+    save: 'Guardar',
+    loading: 'A carregar...',
+    error: 'Algo correu mal',
+    comingSoon: 'Em breve',
+  },
+  nav: {
+    dashboard: 'Painel',
+    myVisits: 'As minhas visitas',
+    history: 'Histórico',
+    schedule: 'Agenda',
+    review: 'Rever',
+    clients: 'Clientes',
+    sites: 'Locais',
+    alerts: 'Alertas',
+    reports: 'Relatórios',
+    consumption: 'Consumo',
+    users: 'Utilizadores',
+    catalogue: 'Catálogo',
+    import: 'Importar',
+    settings: 'Configurações',
+    auditLog: 'Registo de auditoria',
+  },
+  login: {
+    title: 'Entre na sua conta',
+    invalid: 'Email ou senha inválidos',
+    locked: 'Demasiadas tentativas. Tente novamente em alguns minutos.',
+    testUsersNote: 'Utilizadores de teste: admin@local.test / supervisor@local.test / ceo@local.test / inspector@local.test — senha',
+  },
+};

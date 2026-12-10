@@ -1,0 +1,40 @@
+export const en = {
+  common: {
+    appName: 'Hygiene Inspection',
+    login: 'Sign in',
+    logout: 'Sign out',
+    email: 'Email',
+    password: 'Password',
+    submit: 'Submit',
+    cancel: 'Cancel',
+    save: 'Save',
+    loading: 'Loading...',
+    error: 'Something went wrong',
+    comingSoon: 'Coming soon',
+  },
+  nav: {
+    dashboard: 'Dashboard',
+    myVisits: 'My visits',
+    history: 'My history',
+    schedule: 'Schedule',
+    review: 'Review',
+    clients: 'Clients',
+    sites: 'Sites',
+    alerts: 'Alerts',
+    reports: 'Reports',
+    consumption: 'Consumption',
+    users: 'Users',
+    catalogue: 'Catalogue',
+    import: 'Import',
+    settings: 'Settings',
+    auditLog: 'Audit log',
+  },
+  login: {
+    title: 'Sign in to your account',
+    invalid: 'Invalid email or password',
+    locked: 'Too many attempts. Try again in a few minutes.',
+    testUsersNote: 'Test users: admin@local.test / supervisor@local.test / ceo@local.test / inspector@local.test — password',
+  },
+};
+
+export type Dictionary = typeof en;
