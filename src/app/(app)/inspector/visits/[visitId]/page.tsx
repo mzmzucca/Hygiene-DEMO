@@ -3,11 +3,23 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { InspectionForm } from './InspectionForm';
 
-export default async function Page({ params }: { params: { visitId: string } }) {
+type PageProps = {
+  params: Promise<{
+    visitId: string;
+  }>;
+};
+
+export default async function Page({ params }: PageProps) {
+  const { visitId } = await params;
+
   const s = await getSession();
-  if (!s || s.role !== 'INSPECTOR') redirect('/dashboard');
+
+  if (!s || s.role !== 'INSPECTOR') {
+    redirect('/dashboard');
+  }
+
   const visit = await prisma.visit.findUnique({
-    where: { id: params.visitId },
+    where: { id: visitId },
     include: {
       site: {
         include: {
@@ -17,15 +29,38 @@ export default async function Page({ params }: { params: { visitId: string } }) 
             include: {
               installations: {
                 where: { archivedAt: null },
-                include: { dispenserModel: { include: { compatibilities: { include: { consumableModel: true } } } } },
+                include: {
+                  dispenserModel: {
+                    include: {
+                      compatibilities: {
+                        include: {
+                          consumableModel: true,
+                        },
+                      },
+                    },
+                  },
+                },
               },
             },
           },
         },
       },
-      inspection: { include: { areaScores: true, itemFlags: true, readings: true, replacements: true } },
+      inspection: {
+        include: {
+          areaScores: true,
+          itemFlags: true,
+          readings: true,
+          replacements: true,
+	  equipmentAssessments: true,
+          equipmentCounts: true,
+        },
+      },
     },
   });
-  if (!visit || visit.assignedInspectorId !== s.userId) redirect('/inspector/visits');
+
+  if (!visit || visit.assignedInspectorId !== s.userId) {
+    redirect('/inspector/visits');
+  }
+
   return <InspectionForm visit={JSON.parse(JSON.stringify(visit))} />;
 }

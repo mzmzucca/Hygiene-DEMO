@@ -3,44 +3,30 @@ import { parseInventory, type Block } from './parser';
 import { matchDispenser } from './matcher';
 import { writeAudit } from '../audit';
 
-const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const norm = (value: string) =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
 
-function longestCommonPrefixWords(a: string, b: string): { prefix: string; length: number } {
-  const wa = a.split(/\s+/).filter(Boolean);
-  const wb = b.split(/\s+/).filter(Boolean);
-  let n = 0;
-  while (n < wa.length && n < wb.length && norm(wa[n]) === norm(wb[n])) n++;
-  return { prefix: wa.slice(0, n).join(' '), length: n };
-}
-
-export type GroupSuggestion = { parentName: string; siteNames: string[] };
-
-export function suggestGroups(blocks: Block[]): GroupSuggestion[] {
-  const seen = new Set<string>();
-  const deduped: Block[] = [];
-  for (const b of blocks) { if (!seen.has(b.headerName)) { seen.add(b.headerName); deduped.push(b); } }
-
-  const keys = new Map<string, { display: string; sites: string[] }>();
-  for (const b of deduped) {
-    let bestPrefix = ''; let bestLen = 0;
-    for (const other of deduped) {
-      if (other.headerName === b.headerName) continue;
-      const { prefix, length } = longestCommonPrefixWords(b.headerName, other.headerName);
-      if (length > bestLen) { bestPrefix = prefix; bestLen = length; }
-    }
-    const key = bestLen >= 1 ? norm(bestPrefix) : norm(b.headerName);
-    const display = bestLen >= 1 ? bestPrefix : b.headerName;
-    if (!keys.has(key)) keys.set(key, { display, sites: [] });
-    keys.get(key)!.sites.push(b.headerName);
-  }
-  return Array.from(keys.values()).map((val) => ({ parentName: val.display, siteNames: val.sites }));
-}
+export type GroupSuggestion = {
+  parentName: string;
+  siteNames: string[];
+};
 
 export type PreviewRow = {
-  blockHeader: string; blockSourceSheet: string; blockStartRow: number;
-  rawName: string; quantity: number; unit: string;
+  blockHeader: string;
+  blockSourceSheet: string;
+  blockStartRow: number;
+  rawName: string;
+  quantity: number;
+  unit: string;
   match: 'alias' | 'exact' | 'fuzzy' | 'review';
-  dispenserModelId?: string; confidence: number; bestCandidate?: string;
+  dispenserModelId?: string;
+  confidence: number;
+  bestCandidate?: string;
 };
 
 export type PreviewResult = {
@@ -48,128 +34,579 @@ export type PreviewResult = {
   rows: PreviewRow[];
   duplicates: string[];
   flagged: string[];
-  excludedDuplicates: { name: string; sourceSheet: string; startRow: number }[];
-  skippedBlocks: { name: string; sourceSheet: string; startRow: number; reason: string }[];
+  excludedDuplicates: {
+    name: string;
+    sourceSheet: string;
+    startRow: number;
+  }[];
+  skippedBlocks: {
+    name: string;
+    sourceSheet: string;
+    startRow: number;
+    reason: string;
+  }[];
+  warnings: string[];
   summary: {
-    totalBlocks: number; uniqueBlocks: number; clients: number; sites: number;
-    installations: number; totalQuantity: number; toReview: number;
-    excludedDuplicatesCount: number; skippedBlocksCount: number;
+    totalBlocks: number;
+    uniqueBlocks: number;
+    clients: number;
+    sites: number;
+    installations: number;
+    totalQuantity: number;
+    toReview: number;
+    excludedDuplicatesCount: number;
+    skippedBlocksCount: number;
   };
 };
 
-function blockSignature(b: Block): string {
-  const total = b.items.reduce((s, i) => s + i.quantity, 0);
-  return `${norm(b.headerName)}|${b.items.length}|${total}`;
+function createGroups(blocks: Block[]): GroupSuggestion[] {
+  const seen = new Set<string>();
+  const groups: GroupSuggestion[] = [];
+
+  for (const block of blocks) {
+    const key = norm(block.headerName);
+
+    if (!key || seen.has(key)) continue;
+
+    seen.add(key);
+
+    groups.push({
+      parentName: block.headerName.trim(),
+      siteNames: [block.headerName.trim()],
+    });
+  }
+
+  return groups;
 }
 
-const SKIP_BLOCK_NAMES = ['outra'];
-
-export async function buildPreview(filePath: string): Promise<PreviewResult> {
-  const { blocks } = await parseInventory(filePath);
-  const totalBlocks = blocks.length;
+export async function buildPreview(
+  filePath: string
+): Promise<PreviewResult> {
+  const parsed = await parseInventory(filePath);
+  const blocks = parsed.blocks;
 
   const skippedBlocks: PreviewResult['skippedBlocks'] = [];
-  const kept: Block[] = [];
-  for (const b of blocks) {
-    if (SKIP_BLOCK_NAMES.includes(norm(b.headerName))) skippedBlocks.push({ name: b.headerName, sourceSheet: b.sourceSheet, startRow: b.startRow, reason: 'Skipped rule' });
-    else kept.push(b);
+  const keptBlocks: Block[] = [];
+
+  for (const block of blocks) {
+    if (norm(block.headerName) === 'outra') {
+      skippedBlocks.push({
+        name: block.headerName,
+        sourceSheet: block.sourceSheet,
+        startRow: block.startRow,
+        reason: 'Cabeçalho genérico. Requer identificação manual.',
+      });
+      continue;
+    }
+
+    keptBlocks.push(block);
   }
 
-  const sigMap = new Set<string>();
-  const excludedDuplicates: PreviewResult['excludedDuplicates'] = [];
-  const uniqueBlocks: Block[] = [];
-  for (const b of kept) {
-    const sig = blockSignature(b);
-    if (sigMap.has(sig)) { excludedDuplicates.push({ name: b.headerName, sourceSheet: b.sourceSheet, startRow: b.startRow }); continue; }
-    sigMap.add(sig); uniqueBlocks.push(b);
-  }
+  const dispensers = await prisma.dispenserModel.findMany({
+    where: { archivedAt: null },
+    select: {
+      id: true,
+      code: true,
+      name: true,
+    },
+  });
 
-  const dispensers = await prisma.dispenserModel.findMany({ where: { archivedAt: null }, select: { id: true, code: true, name: true } });
-  const aliases = await prisma.alias.findMany();
-  const groups = suggestGroups(uniqueBlocks);
+  const aliases = await prisma.alias.findMany({
+    select: {
+      alias: true,
+      dispenserModelId: true,
+    },
+  });
 
+  const dispenserNames = new Map(
+    dispensers.map((item) => [item.id, item.name])
+  );
+
+  const groups = createGroups(keptBlocks);
   const rows: PreviewRow[] = [];
-  let toReview = 0; let totalQuantity = 0;
-  for (const b of uniqueBlocks) {
-    for (const item of b.items) {
-      const r = matchDispenser(item.rawName, dispensers, aliases);
-      const base: PreviewRow = {
-        blockHeader: b.headerName, blockSourceSheet: b.sourceSheet, blockStartRow: b.startRow,
-        rawName: item.rawName, quantity: item.quantity, unit: item.unit,
-        match: r.kind === 'review' ? 'review' : r.kind,
-        confidence: r.kind === 'review' ? r.bestConfidence : r.confidence,
+
+  let toReview = 0;
+  let totalQuantity = 0;
+
+  for (const block of keptBlocks) {
+    for (const item of block.items) {
+      const result = matchDispenser(
+        item.rawName,
+        dispensers,
+        aliases
+      );
+
+      const row: PreviewRow = {
+        blockHeader: block.headerName,
+        blockSourceSheet: block.sourceSheet,
+        blockStartRow: block.startRow,
+        rawName: item.rawName,
+        quantity: item.quantity,
+        unit: item.unit,
+        match: 'review',
+        confidence: 0,
       };
-      if (r.kind === 'review') { base.bestCandidate = r.bestCandidate; toReview++; }
-      else base.dispenserModelId = r.dispenserModelId;
-      rows.push(base);
+
+      if (
+        result.kind === 'alias' ||
+        result.kind === 'exact'
+      ) {
+        row.match = result.kind;
+        row.dispenserModelId = result.dispenserModelId;
+        row.confidence = result.confidence;
+      } else {
+        // Correspondências fuzzy ficam pendentes de confirmação manual.
+        row.match = 'review';
+        row.confidence =
+          result.kind === 'fuzzy'
+            ? result.confidence
+            : result.bestConfidence;
+
+        if (result.kind === 'fuzzy') {
+          row.bestCandidate =
+            dispenserNames.get(result.dispenserModelId);
+        } else if (result.bestCandidate) {
+          row.bestCandidate =
+            dispenserNames.get(result.bestCandidate);
+        }
+
+        toReview++;
+      }
+
+      rows.push(row);
       totalQuantity += item.quantity;
     }
   }
 
   return {
-    groups, rows,
-    duplicates: excludedDuplicates.map((d) => `${d.name} (${d.sourceSheet})`),
+    groups,
+    rows,
+    duplicates: [],
     flagged: [],
-    excludedDuplicates, skippedBlocks,
+    excludedDuplicates: [],
+    skippedBlocks,
+    warnings: parsed.warnings,
     summary: {
-      totalBlocks, uniqueBlocks: uniqueBlocks.length, clients: groups.length,
-      sites: new Set(rows.map((r) => r.blockHeader)).size,
-      installations: rows.length, totalQuantity, toReview,
-      excludedDuplicatesCount: excludedDuplicates.length, skippedBlocksCount: skippedBlocks.length,
+      totalBlocks: blocks.length,
+      uniqueBlocks: keptBlocks.length,
+      clients: groups.length,
+      sites: groups.reduce(
+        (total, group) => total + group.siteNames.length,
+        0
+      ),
+      installations: rows.length,
+      totalQuantity,
+      toReview,
+      excludedDuplicatesCount: 0,
+      skippedBlocksCount: skippedBlocks.length,
     },
   };
 }
 
-export type ConfirmPayload = { groups: GroupSuggestion[]; rows: PreviewRow[]; overrides: Record<string, string>; };
+export type ConfirmPayload = {
+  groups: GroupSuggestion[];
+  rows: PreviewRow[];
+  overrides: Record<string, string>;
+};
 
-export async function confirmImport(payload: ConfirmPayload, userId: string) {
+type PreparedInstallation = {
+  blockHeader: string;
+  dispenserModelId: string;
+  quantity: number;
+};
+
+function validatePayload(payload: ConfirmPayload): string[] {
+  const errors: string[] = [];
+
+  if (
+    !payload ||
+    !Array.isArray(payload.groups) ||
+    !Array.isArray(payload.rows) ||
+    typeof payload.overrides !== 'object' ||
+    payload.overrides === null ||
+    Array.isArray(payload.overrides)
+  ) {
+    return ['Estrutura da importação inválida.'];
+  }
+
   const siteToClient = new Map<string, string>();
-  for (const g of payload.groups) for (const site of g.siteNames) siteToClient.set(site, g.parentName);
 
-  const batch = await prisma.importBatch.create({ data: { filename: 'inventory.xlsx', status: 'RUNNING', createdById: userId } });
-  let created = 0, skipped = 0;
-
-  const clientIds = new Map<string, string>();
-  for (const clientName of new Set(siteToClient.values())) {
-    let c = await prisma.client.findFirst({ where: { name: clientName, archivedAt: null } });
-    if (!c) c = await prisma.client.create({ data: { name: clientName } });
-    clientIds.set(clientName, c.id);
-  }
-
-  const siteIds = new Map<string, { siteId: string; areaId: string }>();
-  for (const blockName of new Set(payload.rows.map((r) => r.blockHeader))) {
-    const clientName = siteToClient.get(blockName) ?? blockName;
-    const clientId = clientIds.get(clientName);
-    if (!clientId) { skipped++; continue; }
-    
-    let site = await prisma.site.findFirst({ where: { clientId, name: blockName, archivedAt: null } });
-    if (!site) site = await prisma.site.create({ data: { clientId, name: blockName, inspectionFrequency: 'MONTHLY' } });
-    
-    let area = await prisma.area.findFirst({ where: { siteId: site.id, name: 'Unassigned', archivedAt: null } });
-    if (!area) area = await prisma.area.create({ data: { siteId: site.id, name: 'Unassigned', type: 'OTHER' } });
-    
-    // SAFE ARCHIVE instead of delete
-    await prisma.installation.updateMany({ where: { areaId: area.id }, data: { archivedAt: new Date() } });
-    siteIds.set(blockName, { siteId: site.id, areaId: area.id });
-  }
-
-  for (const r of payload.rows) {
-    let dmId = r.dispenserModelId;
-    if (!dmId && payload.overrides[r.rawName]) {
-      dmId = payload.overrides[r.rawName];
-      await prisma.alias.upsert({ where: { alias: r.rawName }, create: { alias: r.rawName, dispenserModelId: dmId }, update: { dispenserModelId: dmId } });
+  for (const group of payload.groups) {
+    if (
+      typeof group.parentName !== 'string' ||
+      !group.parentName.trim() ||
+      !Array.isArray(group.siteNames) ||
+      group.siteNames.length === 0
+    ) {
+      errors.push('Existe um grupo de cliente inválido.');
+      continue;
     }
-    if (!dmId) { skipped++; continue; }
-    const site = siteIds.get(r.blockHeader);
-    if (!site) { skipped++; continue; }
-    
-    await prisma.installation.create({
-      data: { areaId: site.areaId, dispenserModelId: dmId, quantity: r.quantity, contractType: 'NOT_SET', status: 'ACTIVE' },
-    });
-    created++;
+
+    for (const siteName of group.siteNames) {
+      if (
+        typeof siteName !== 'string' ||
+        !siteName.trim()
+      ) {
+        errors.push('Existe um nome de site inválido.');
+        continue;
+      }
+
+      const key = norm(siteName);
+
+      if (siteToClient.has(key)) {
+        errors.push(
+          `O site "${siteName}" está associado mais de uma vez.`
+        );
+      } else {
+        siteToClient.set(key, group.parentName.trim());
+      }
+    }
   }
 
-  await prisma.importBatch.update({ where: { id: batch.id }, data: { status: 'COMPLETED' } });
-  await writeAudit({ userId, action: 'import-confirmed', entity: 'ImportBatch', entityId: batch.id, after: { created, skipped } });
-  return { batchId: batch.id, created, skipped, clientCount: clientIds.size, siteCount: siteIds.size };
+  for (const row of payload.rows) {
+    if (
+      typeof row.blockHeader !== 'string' ||
+      !row.blockHeader.trim()
+    ) {
+      errors.push('Existe uma linha sem site.');
+      continue;
+    }
+
+    if (!siteToClient.has(norm(row.blockHeader))) {
+      errors.push(
+        `O site "${row.blockHeader}" não está associado a um cliente.`
+      );
+    }
+
+    if (
+      typeof row.rawName !== 'string' ||
+      !row.rawName.trim()
+    ) {
+      errors.push('Existe um equipamento sem nome.');
+    }
+
+    if (
+      !Number.isSafeInteger(row.quantity) ||
+      row.quantity <= 0
+    ) {
+      errors.push(
+        `Quantidade inválida para "${row.rawName}".`
+      );
+    }
+
+    if (
+      row.match !== 'alias' &&
+      row.match !== 'exact'
+    ) {
+      const override = payload.overrides[row.rawName];
+
+      if (!override || typeof override !== 'string') {
+        errors.push(
+          `O equipamento "${row.rawName}" ainda requer revisão.`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+export async function confirmImport(
+  payload: ConfirmPayload,
+  userId: string,
+  filename = 'inventory.xlsx'
+) {
+  const validationErrors = validatePayload(payload);
+
+  if (validationErrors.length > 0) {
+    throw new Error(validationErrors.join(' | '));
+  }
+
+  const siteToClient = new Map<string, string>();
+
+  for (const group of payload.groups) {
+    for (const siteName of group.siteNames) {
+      siteToClient.set(
+        norm(siteName),
+        group.parentName.trim()
+      );
+    }
+  }
+
+  const resolvedRows = payload.rows.map((row) => ({
+    ...row,
+    dispenserModelId:
+      row.match === 'alias' || row.match === 'exact'
+        ? row.dispenserModelId
+        : payload.overrides[row.rawName],
+  }));
+
+  const modelIds = [
+    ...new Set(
+      resolvedRows.map((row) => row.dispenserModelId)
+    ),
+  ].filter((id): id is string => Boolean(id));
+
+  const models = await prisma.dispenserModel.findMany({
+    where: {
+      id: { in: modelIds },
+      archivedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (models.length !== modelIds.length) {
+    throw new Error(
+      'Um ou mais modelos seleccionados não existem ou estão arquivados.'
+    );
+  }
+
+  const installationsBySiteAndModel = new Map<
+    string,
+    PreparedInstallation
+  >();
+
+  for (const row of resolvedRows) {
+    if (!row.dispenserModelId) {
+      throw new Error(
+        `Modelo não identificado: ${row.rawName}`
+      );
+    }
+
+    const key =
+      `${norm(row.blockHeader)}|${row.dispenserModelId}`;
+
+    const existing = installationsBySiteAndModel.get(key);
+
+    if (existing) {
+      existing.quantity += row.quantity;
+    } else {
+      installationsBySiteAndModel.set(key, {
+        blockHeader: row.blockHeader,
+        dispenserModelId: row.dispenserModelId,
+        quantity: row.quantity,
+      });
+    }
+  }
+
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const batch = await tx.importBatch.create({
+        data: {
+          filename,
+          status: 'RUNNING',
+          createdById: userId,
+        },
+      });
+
+      const clientIds = new Map<string, string>();
+      const siteIds = new Map<
+        string,
+        { siteId: string; areaId: string }
+      >();
+
+      for (const group of payload.groups) {
+        const clientName = group.parentName.trim();
+        const clientKey = norm(clientName);
+
+        let client = await tx.client.findUnique({
+          where: { name: clientName },
+        });
+
+        if (client?.archivedAt) {
+          throw new Error(
+            `O cliente "${clientName}" existe, mas está arquivado.`
+          );
+        }
+
+        if (!client) {
+          client = await tx.client.create({
+            data: {
+              name: clientName,
+              createdById: userId,
+            },
+          });
+        }
+
+        clientIds.set(clientKey, client.id);
+
+        for (const siteNameRaw of group.siteNames) {
+          const siteName = siteNameRaw.trim();
+          const siteKey = norm(siteName);
+
+          const archivedSite = await tx.site.findFirst({
+            where: {
+              clientId: client.id,
+              name: siteName,
+              archivedAt: { not: null },
+            },
+          });
+
+          if (archivedSite) {
+            throw new Error(
+              `O site "${siteName}" já existe arquivado.`
+            );
+          }
+
+          let site = await tx.site.findFirst({
+            where: {
+              clientId: client.id,
+              name: siteName,
+              archivedAt: null,
+            },
+          });
+
+          if (!site) {
+            site = await tx.site.create({
+              data: {
+                clientId: client.id,
+                name: siteName,
+                inspectionFrequency: 'MONTHLY',
+                createdById: userId,
+              },
+            });
+          }
+
+          const archivedArea = await tx.area.findFirst({
+            where: {
+              siteId: site.id,
+              name: 'Por identificar',
+              archivedAt: { not: null },
+            },
+          });
+
+          if (archivedArea) {
+            throw new Error(
+              `A área "Por identificar" do site "${siteName}" está arquivada.`
+            );
+          }
+
+          let area = await tx.area.findFirst({
+            where: {
+              siteId: site.id,
+              name: 'Por identificar',
+              archivedAt: null,
+            },
+          });
+
+          if (!area) {
+            area = await tx.area.create({
+              data: {
+                siteId: site.id,
+                name: 'Por identificar',
+                type: 'OTHER',
+              },
+            });
+          }
+
+          siteIds.set(siteKey, {
+            siteId: site.id,
+            areaId: area.id,
+          });
+        }
+      }
+
+      let created = 0;
+      let skippedExisting = 0;
+
+      for (const item of installationsBySiteAndModel.values()) {
+        const location = siteIds.get(norm(item.blockHeader));
+
+        if (!location) {
+          throw new Error(
+            `Não foi possível localizar o site "${item.blockHeader}".`
+          );
+        }
+
+        const existing = await tx.installation.findFirst({
+          where: {
+            areaId: location.areaId,
+            dispenserModelId: item.dispenserModelId,
+            archivedAt: null,
+            status: 'ACTIVE',
+          },
+          select: { id: true },
+        });
+
+        if (existing) {
+          skippedExisting++;
+
+          await tx.importIssue.create({
+            data: {
+              batchId: batch.id,
+              severity: 'WARNING',
+              message:
+                'Instalação não criada: já existe uma instalação activa do mesmo modelo nesta área.',
+              context: JSON.stringify({
+                blockHeader: item.blockHeader,
+                dispenserModelId: item.dispenserModelId,
+                requestedQuantity: item.quantity,
+                existingInstallationId: existing.id,
+              }),
+            },
+          });
+
+          continue;
+        }
+
+        await tx.installation.create({
+          data: {
+            areaId: location.areaId,
+            dispenserModelId: item.dispenserModelId,
+            quantity: item.quantity,
+            contractType: 'NOT_SET',
+            status: 'ACTIVE',
+            notes: 'Importado do inventário Excel. Localização e contrato por confirmar.',
+          },
+        });
+
+        created++;
+      }
+
+      for (const [rawName, dispenserModelId] of Object.entries(
+        payload.overrides
+      )) {
+        await tx.alias.upsert({
+          where: { alias: rawName.trim() },
+          create: {
+            alias: rawName.trim(),
+            dispenserModelId,
+          },
+          update: {
+            dispenserModelId,
+          },
+        });
+      }
+
+      await tx.importBatch.update({
+        where: { id: batch.id },
+        data: {
+          status: 'COMPLETED',
+        },
+      });
+
+      return {
+        batchId: batch.id,
+        created,
+        skippedExisting,
+        clientCount: clientIds.size,
+        siteCount: siteIds.size,
+        totalModelGroups: installationsBySiteAndModel.size,
+      };
+    },
+    {
+      maxWait: 10000,
+      timeout: 30000,
+    }
+  );
+
+  await writeAudit({
+    userId,
+    action: 'import-confirmed',
+    entity: 'ImportBatch',
+    entityId: result.batchId,
+    after: result,
+  });
+
+  return result;
 }

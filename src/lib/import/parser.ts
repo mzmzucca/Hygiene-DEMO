@@ -1,101 +1,301 @@
 import * as ExcelJS from 'exceljs';
 
-export type BlockItem = { rawName: string; quantity: number; unit: string };
-export type Block = { headerName: string; items: BlockItem[]; sourceSheet: string; startRow: number };
-export type ParseResult = { blocks: Block[] };
+export type BlockItem = {
+  rawName: string;
+  quantity: number;
+  unit: string;
+};
 
-function getCellString(row: ExcelJS.Row, col: number): string {
-  const cell = row.getCell(col);
-  const v = cell.value;
-  if (v == null) return '';
-  if (typeof v === 'object' && 'text' in v) return String((v as any).text ?? '');
-  if (typeof v === 'object' && 'richText' in v) return ((v as any).richText as any[]).map((x) => x.text).join('');
-  return String(v);
+export type Block = {
+  headerName: string;
+  items: BlockItem[];
+  sourceSheet: string;
+  startRow: number;
+};
+
+export type ParseResult = {
+  blocks: Block[];
+  warnings: string[];
+};
+
+type RichTextPart = {
+  text?: string;
+};
+
+type CellObjectValue = {
+  result?: unknown;
+  richText?: RichTextPart[];
+  text?: unknown;
+  hyperlink?: unknown;
+};
+
+function getCellString(
+  row: ExcelJS.Row,
+  column: number
+): string {
+  const cell = row.getCell(column);
+
+  // Células unidas: utilizar apenas a célula principal.
+  if (
+    cell.isMerged &&
+    cell.master.address !== cell.address
+  ) {
+    return '';
+  }
+
+  const value = cell.value;
+
+  if (value === null || value === undefined) {
+    return '';
+  }
+
+  if (typeof value === 'object') {
+    const objectValue = value as CellObjectValue;
+
+    // Fórmulas.
+    if ('result' in objectValue) {
+      return String(objectValue.result ?? '').trim();
+    }
+
+    // Texto formatado.
+    if (Array.isArray(objectValue.richText)) {
+      return objectValue.richText
+        .map((part) => part.text ?? '')
+        .join('')
+        .trim();
+    }
+
+    // Hiperligações.
+    if ('hyperlink' in objectValue) {
+      return String(
+        objectValue.text ?? objectValue.hyperlink ?? ''
+      ).trim();
+    }
+
+    // Outros valores com propriedade text.
+    if ('text' in objectValue) {
+      return String(objectValue.text ?? '').trim();
+    }
+
+    return '';
+  }
+
+  return String(value).trim();
 }
+
+function normalize(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function isHeaderRow(row: ExcelJS.Row): boolean {
-  const a = getCellString(row, 1).trim().toLowerCase();
-  const b = getCellString(row, 2).trim().toLowerCase();
-  return a === 'dispensador' && b.startsWith('quantidade');
+  const a = normalize(getCellString(row, 1));
+  const b = normalize(getCellString(row, 2));
+
+  return (
+    a === 'dispensador' &&
+    b.startsWith('quantidade')
+  );
 }
 
-export async function parseInventory(filePath: string): Promise<ParseResult> {
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.readFile(filePath);
+function parseQuantity(value: string): number | null {
+  const cleaned = value
+    .replace(/\s/g, '')
+    .replace(',', '.');
+
+  const quantity = Number(cleaned);
+
+  if (
+    !Number.isFinite(quantity) ||
+    quantity <= 0
+  ) {
+    return null;
+  }
+
+  return quantity;
+}
+
+function isClientHeader(
+  a: string,
+  b: string,
+  c: string
+): boolean {
+  return Boolean(a) && !b && !c;
+}
+
+function blockSignature(block: Block): string {
+  const items = block.items
+    .map((item) => ({
+      name: normalize(item.rawName),
+      quantity: item.quantity,
+      unit: normalize(item.unit),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return JSON.stringify({
+    name: normalize(block.headerName),
+    items,
+  });
+}
+
+export async function parseInventory(
+  filePath: string
+): Promise<ParseResult> {
+  const workbook = new ExcelJS.Workbook();
+
+  await workbook.xlsx.readFile(filePath);
+
   const blocks: Block[] = [];
-  for (const ws of wb.worksheets) {
-    const rows = ws.rowCount;
+  const warnings: string[] = [];
+
+  const allowedSheets = [
+    'UPDATED 1',
+    'UPDATED 2',
+  ];
+
+  for (const sheetName of allowedSheets) {
+    const worksheet = workbook.getWorksheet(sheetName);
+
+    if (!worksheet) {
+      warnings.push(
+        `Folha não encontrada: ${sheetName}`
+      );
+
+      continue;
+    }
+
     let currentHeader: string | null = null;
     let currentItems: BlockItem[] = [];
     let currentStartRow = 0;
-    for (let r = 1; r <= rows; r++) {
-      const row = ws.getRow(r);
-      const a = getCellString(row, 1).trim();
-      const b = getCellString(row, 2).trim();
-      const c = getCellString(row, 3).trim();
-      if (!a && !b) continue;
 
-      if (isHeaderRow(row)) continue;
+    function flushBlock() {
+      if (
+        currentHeader &&
+        currentItems.length > 0
+      ) {
+        blocks.push({
+          headerName: currentHeader,
+          items: [...currentItems],
+          sourceSheet: worksheet.name,
+          startRow: currentStartRow,
+        });
+      }
 
-      if (a.toLowerCase().startsWith('total')) {
-        if (currentHeader && currentItems.length > 0) {
-          blocks.push({ headerName: currentHeader, items: currentItems, sourceSheet: ws.name, startRow: currentStartRow });
-        }
-        currentHeader = null;
-        currentItems = [];
+      currentHeader = null;
+      currentItems = [];
+      currentStartRow = 0;
+    }
+
+    for (
+      let rowNumber = 1;
+      rowNumber <= worksheet.rowCount;
+      rowNumber++
+    ) {
+      const row = worksheet.getRow(rowNumber);
+
+      const a = getCellString(row, 1);
+      const b = getCellString(row, 2);
+      const c = getCellString(row, 3);
+
+      if (!a && !b && !c) {
         continue;
       }
 
-      // Header row: only column A has value, other columns empty
-      if (a && !b && !c) {
-        // Flush previous block if there is one
-        if (currentHeader && currentItems.length > 0) {
-          blocks.push({ headerName: currentHeader, items: currentItems, sourceSheet: ws.name, startRow: currentStartRow });
-        }
+      if (isHeaderRow(row)) {
+        continue;
+      }
+
+      if (normalize(a).startsWith('total')) {
+        flushBlock();
+        continue;
+      }
+
+      if (isClientHeader(a, b, c)) {
+        flushBlock();
+
         currentHeader = a;
-        currentItems = [];
-        currentStartRow = r;
+        currentStartRow = rowNumber;
+
         continue;
       }
 
-      // Item row
-      if (currentHeader && a && b) {
-        const qty = parseInt(b.replace(/[^\d]/g, ''), 10);
-        if (!isNaN(qty) && qty > 0) {
-          currentItems.push({ rawName: a, quantity: qty, unit: c || 'unit' });
-        }
+      if (!currentHeader || !a || !b) {
+        continue;
       }
+
+      const quantity = parseQuantity(b);
+
+      if (quantity === null) {
+        warnings.push(
+          `${worksheet.name}, linha ${rowNumber}: ` +
+          `quantidade inválida para ${a}`
+        );
+
+        continue;
+      }
+
+      currentItems.push({
+        rawName: a,
+        quantity,
+        unit: c || 'unid.',
+      });
     }
-    if (currentHeader && currentItems.length > 0) {
-      blocks.push({ headerName: currentHeader, items: currentItems, sourceSheet: ws.name, startRow: currentStartRow });
-    }
+
+    flushBlock();
   }
-  return { blocks };
+
+  // Remover apenas blocos integralmente iguais.
+  const seen = new Set<string>();
+  const uniqueBlocks: Block[] = [];
+
+  for (const block of blocks) {
+    const signature = blockSignature(block);
+
+    if (seen.has(signature)) {
+      warnings.push(
+        `Bloco duplicado ignorado: ${block.headerName} ` +
+        `(${block.sourceSheet})`
+      );
+
+      continue;
+    }
+
+    seen.add(signature);
+    uniqueBlocks.push(block);
+  }
+
+  return {
+    blocks: uniqueBlocks,
+    warnings,
+  };
 }
 
-// Grouping suggestion: same prefix before "(", spaces, or dash
-export type GroupSuggestion = { parentName: string; siteNames: string[] };
-export function suggestGroups(blocks: Block[]): GroupSuggestion[] {
-  const groups = new Map<string, string[]>();
-  const nameCount = new Map<string, number>();
-  for (const b of blocks) nameCount.set(b.headerName, (nameCount.get(b.headerName) ?? 0) + 1);
+// Não inferir relações entre clientes.
+// Cada cabeçalho representa inicialmente um cliente/site.
+export type GroupSuggestion = {
+  parentName: string;
+  siteNames: string[];
+};
 
-  for (const b of blocks) {
-    const n = b.headerName;
-    // Extract prefix: text before first "(" or last token if the name looks like a site
-    const m = n.match(/^([A-Za-zÀ-ÿ]+(?:\s+[A-Za-zÀ-ÿ]+){0,2})/);
-    let key = n;
-    if (m && m[1] && m[1].length >= 4) {
-      // Heuristic: if first word looks like a company (e.g. "Joaquim Chaves", "Nero Itália", "VIP", "Grindrod", "Mira Flores")
-      // Use longest prefix shared with another block name.
-      const candidates = blocks.filter((x) => x !== b && x.headerName.startsWith(m[1]!));
-      if (candidates.length > 0) key = m[1];
+export function suggestGroups(
+  blocks: Block[]
+): GroupSuggestion[] {
+  const groups = new Map<string, GroupSuggestion>();
+
+  for (const block of blocks) {
+    const key = normalize(block.headerName);
+
+    if (!groups.has(key)) {
+      groups.set(key, {
+        parentName: block.headerName,
+        siteNames: [block.headerName],
+      });
     }
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(n);
   }
-  const out: GroupSuggestion[] = [];
-  for (const [k, v] of groups) {
-    out.push({ parentName: k, siteNames: v });
-  }
-  return out;
+
+  return Array.from(groups.values());
 }

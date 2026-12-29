@@ -4,12 +4,17 @@ import { can } from '@/lib/permissions';
 import { prisma } from '@/lib/db';
 import { ReviewDetail } from './ReviewDetail';
 
-export default async function Page({ params }: { params: { id: string } }) {
+type PageProps = {
+  params: Promise<{ id: string }>;
+};
+
+export default async function Page({ params }: PageProps) {
+  const { id } = await params;
   const s = await getSession();
   if (!s) redirect('/login');
   if (!can(s.role as any, 'inspection:review')) redirect('/dashboard');
   const inspection = await prisma.inspection.findUnique({
-    where: { id: params.id },
+    where: { id },
     include: {
       visit: { include: { site: { include: { client: true } } } },
       inspector: true,

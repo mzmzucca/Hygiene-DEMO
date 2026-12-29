@@ -1,8 +1,8 @@
 // Run with: npm run import
 import path from 'node:path';
 import fs from 'node:fs';
-import { buildPreview, confirmImport } from './src/lib/import/runner';
-import { prisma } from './src/lib/db';
+import { buildPreview, confirmImport } from '../src/lib/import/runner';
+import { prisma } from '../src/lib/db';
 
 async function main() {
   const candidates = [

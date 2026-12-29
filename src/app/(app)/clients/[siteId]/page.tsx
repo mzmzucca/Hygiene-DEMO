@@ -3,11 +3,18 @@ import { redirect } from 'next/navigation';
 import { prisma } from '@/lib/db';
 import { SiteDetail } from './SiteDetail';
 
-export default async function Page({ params }: { params: { siteId: string } }) {
+export default async function Page({
+  params,
+}: {
+  params: Promise<{ siteId: string }>;
+}) {
+  const { siteId } = await params;
+
   const s = await getSession();
   if (!s) redirect('/login');
+
   const site = await prisma.site.findUnique({
-    where: { id: params.siteId },
+    where: { id: siteId },
     include: {
       client: true,
       areas: {

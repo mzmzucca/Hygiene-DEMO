@@ -23,20 +23,20 @@
   "dependencies": {
     "@prisma/client": "^5.22.0",
     "bcryptjs": "^2.4.3",
-    "exceljs": "^4.4.0",
+    "exceljs": "^1.7.0",
     "jose": "^5.9.6",
     "lucide-react": "^1.89.0",
-    "next": "14.2.18",
+    "next": "^16.5.1",
     "nodemailer": "^10.6.6",
     "pdfkit": "^0.21.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "recharts": "^3.11.3",
-    "zod": "^3.23.8"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
-    "@types/node": "^20.16.10",
+    "@types/node": "^22.20.8",
     "@types/nodemailer": "^8.0.2",
     "@types/pdfkit": "^0.17.7",
     "@types/react": "^18.3.11",
@@ -47,6 +47,6 @@
     "tailwindcss": "^3.4.13",
     "tsx": "^4.19.1",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.2"
+    "vitest": "^5.1.2"
   }
 }

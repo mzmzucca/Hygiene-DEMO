@@ -5,7 +5,9 @@ import { getSessionFromRequest } from '@/lib/auth';
 import { requirePermission } from '@/lib/permissions';
 import { writeAudit } from '@/lib/audit';
 
-const schema = z.object({ settings: z.record(z.string()) });
+const schema = z.object({
+  settings: z.record(z.string(), z.string()),
+});
 
 export async function POST(req: NextRequest) {
   const s = await getSessionFromRequest(req);

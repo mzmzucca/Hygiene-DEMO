@@ -11,6 +11,7 @@ export const userCreateSchema = z.object({
   role: z.enum(ROLES),
   language: z.string().default('en'),
 });
+
 export const userPatchSchema = z.object({
   name: z.string().min(1).optional(),
   role: z.enum(ROLES).optional(),
@@ -84,6 +85,7 @@ export const visitCreateSchema = z.object({
   plannedDate: z.string().min(1),
   notes: z.string().optional().nullable(),
 });
+
 export const visitBulkSchema = z.object({
   siteIds: z.array(z.string()).min(1),
   assignedInspectorId: z.string().optional().nullable(),
@@ -95,21 +97,57 @@ export const areaScoreSchema = z.object({
   score: z.enum(AREA_SCORES),
   comment: z.string().optional().nullable(),
 });
+
 export const itemFlagSchema = z.object({
   installationId: z.string().min(1),
   note: z.string().min(1),
   photoPath: z.string().optional().nullable(),
 });
+
 export const readingSchema = z.object({
   installationId: z.string().min(1),
   batteryBars: z.number().int().min(0).max(3).optional().nullable(),
   daysRemaining: z.number().int().min(0).optional().nullable(),
 });
+
 export const replacementSchema = z.object({
   installationId: z.string().min(1),
   consumableModelId: z.string().min(1),
   quantity: z.number().int().min(1),
   note: z.string().optional().nullable(),
+});
+
+// ---------- Individual equipment assessment ----------
+export const equipmentAssessmentSchema = z.object({
+  installationId: z.string().min(1),
+  unitNumber: z.number().int().min(1),
+  location: z.string().trim().min(1, 'Exact location is required').max(200),
+  status: z.enum(['GOOD', 'BAD', 'REPLACE']),
+  note: z.string().optional().nullable(),
+  photoPath: z.string().optional().nullable(),
+}).superRefine((data, ctx) => {
+  if (data.status === 'BAD') {
+    if (!data.note?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'A description is required for damaged equipment.',
+        path: ['note'],
+      });
+    }
+
+    if (!data.photoPath?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'A photo is required for damaged equipment.',
+        path: ['photoPath'],
+      });
+    }
+  }
+});
+
+export const equipmentCountSchema = z.object({
+  installationId: z.string().min(1),
+  foundQuantity: z.number().int().min(0).max(500),
 });
 
 export const gpsPointSchema = z.object({
@@ -120,9 +158,32 @@ export const gpsPointSchema = z.object({
 
 export const inspectionSubmitSchema = z.object({
   areaScores: z.array(areaScoreSchema).min(1),
+
   itemFlags: z.array(itemFlagSchema).default([]),
+
   readings: z.array(readingSchema).default([]),
+
   replacements: z.array(replacementSchema).default([]),
+
+  equipmentAssessments: z.array(equipmentAssessmentSchema).default([]),
+
+  equipmentCounts: z.array(equipmentCountSchema).default([]),
+
+  inspectorSignature: z.string()
+    .min(1, 'Inspector signature is required')
+    .max(500000)
+    .regex(/^data:image\/png;base64,/),
+
+  clientRepresentativeName: z.string()
+    .trim()
+    .min(2, 'Client representative name is required')
+    .max(120),
+
+  clientSignature: z.string()
+    .min(1, 'Client signature is required')
+    .max(500000)
+    .regex(/^data:image\/png;base64,/),
+
   gps: gpsPointSchema,
 });
 
