@@ -8,7 +8,9 @@ export async function middleware(req: NextRequest) {
     pathname.startsWith('/api/auth/') ||
     pathname === '/login' ||
     pathname === '/' ||
-    pathname === '/favicon.ico'
+    pathname === '/favicon.ico' ||
+    pathname === '/nemchem-logo.webp' ||
+    pathname === '/login-bg.jpg'
   ) {
     return NextResponse.next();
   }
